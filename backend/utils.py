@@ -124,115 +124,77 @@ def get_embeddings_openrouter(texts: List[str]) -> List[List[float]]:
     return embeddings
 
 def extract_paper_metadata(text: str) -> Dict[str, Any]:
-    """Extract metadata from research paper text with improved accuracy"""
-    lines = [line.strip() for line in text.split('\n') if line.strip()]
-    metadata = {
-        'title': '',
-        'authors': [],
-        'abstract': '',
-        'journal': '',
-        'publication_date': None,
-        'keywords': []
-    }
-    
-    # Improved title extraction
-    title_candidates = []
-    for i, line in enumerate(lines[:30]):  # Check first 30 lines
-        line_length = len(line)
-        line_lower = line.lower()
-        
-        # Skip lines that are clearly not titles
-        if (line_length < 20 or line_length > 500 or
-            line_lower.startswith(('abstract', 'keywords', 'introduction', 'received', 'accepted', 'vol.', 'pp.', 'doi:')) or
-            line.isupper() or
-            any(indicator in line_lower for indicator in ['journal', 'proceedings', 'conference', 'university', 'email', '@'])):
-            continue
+    """Extract metadata from research paper text using an LLM."""
+    if not OPENROUTER_API_KEY:
+        raise ValueError("OpenRouter API key not configured")
+
+    # Truncate text to avoid exceeding token limits (e.g., first 15,000 characters)
+    truncated_text = text[:15000]
+
+    prompt = f"""
+    You are an expert at extracting metadata from research papers.
+    Analyze the following text from a research paper and extract the following fields:
+    - title (string)
+    - authors (list of strings)
+    - abstract (string)
+    - journal (string, if available)
+    - publication_date (string, in YYYY-MM-DD format if possible, otherwise just the year)
+    - keywords (list of strings)
+    - category (string, classify the paper into one of the following exact values: "clinical", "research_fundamental", "applied_research", "case_study", "review", "methodology")
+
+    Return the result as a single, clean JSON object. Do not include any text or explanations outside of the JSON object.
+
+    Here is the text:
+    ---
+    {truncated_text}
+    ---
+    """
+
+    try:
+        response = requests.post(
+            f"{OPENROUTER_BASE_URL}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "http://localhost:3000",
+                "X-Title": "Research Repository"
+            },
+            json={
+                "model": "mistralai/mistral-7b-instruct",
+                "messages": [{"role": "user", "content": prompt}],
+                "response_format": {"type": "json_object"},
+                "temperature": 0.1,
+            },
+            timeout=60
+        )
+
+        if response.status_code == 200:
+            data = response.json()
+            content_str = data['choices'][0]['message']['content']
             
-        title_candidates.append((line, i))
-    
-    # Select the best title candidate (usually the first substantial line)
-    if title_candidates:
-        metadata['title'] = title_candidates[0][0]
-    
-    # Improved author extraction
-    author_patterns = [
-        r'([A-Z][a-zA-Z\-\']+\.?\s+[A-Z][a-zA-Z\-\']+(?:\s*,\s*[A-Z][a-zA-Z\-\']+\.?\s+[A-Z][a-zA-Z\-\']+)*)',
-        r'([A-Z]\.[A-Za-z\-\']+(?:\s+[A-Z]\.[A-Za-z\-\']+)*)'
-    ]
-    
-    for i, line in enumerate(lines):
-        line_lower = line.lower()
-        if any(indicator in line_lower for indicator in ['et al', 'university', 'institute', 'department', 'college']):
-            for pattern in author_patterns:
-                matches = re.findall(pattern, line)
-                if matches:
-                    authors = []
-                    for match in matches:
-                        # Split by commas and clean up
-                        author_list = re.split(r',|\band\b|&', match)
-                        authors.extend([author.strip() for author in author_list if author.strip()])
-                    if authors:
-                        metadata['authors'] = authors
-                        break
-            if metadata['authors']:
-                break
-    
-    # Improved abstract extraction
-    abstract_start = -1
-    abstract_end = -1
-    
-    for i, line in enumerate(lines):
-        line_lower = line.lower()
-        if 'abstract' in line_lower and abstract_start == -1:
-            abstract_start = i + 1
-        elif abstract_start != -1 and (line_lower.startswith('keywords') or 
-                                      line_lower.startswith('1.') or 
-                                      line_lower.startswith('introduction') or
-                                      len(line) < 10):  # Very short line might indicate section end
-            abstract_end = i
-            break
-    
-    if abstract_start != -1:
-        if abstract_end == -1:
-            abstract_end = min(abstract_start + 10, len(lines))
-        abstract_lines = lines[abstract_start:abstract_end]
-        metadata['abstract'] = ' '.join(abstract_lines)
-    
-    # Improved journal and year extraction
-    year_pattern = r'\b(19|20)\d{2}\b'
-    
-    for i, line in enumerate(lines):
-        line_lower = line.lower()
-        
-        # Extract journal/conference
-        if any(keyword in line_lower for keyword in ['journal', 'proceedings', 'conference', 'vol.', 'no.', 'pp.']):
-            metadata['journal'] = line
-        
-        # Extract year
-        year_match = re.search(year_pattern, line)
-        if year_match:
-            metadata['publication_date'] = year_match.group()
-            # If we found a journal line, associate the year with it
-            if metadata['journal'] and not metadata['journal'].endswith(year_match.group()):
-                metadata['journal'] += f", {year_match.group()}"
-    
-    # If no specific year found, search the entire text
-    if not metadata['publication_date']:
-        year_match = re.search(year_pattern, text)
-        if year_match:
-            metadata['publication_date'] = year_match.group()
-    
-    # Extract keywords
-    for i, line in enumerate(lines):
-        if 'keyword' in line.lower():
-            if i + 1 < len(lines):
-                keyword_line = lines[i + 1]
-                # More robust keyword splitting
-                keywords = re.split(r'[;,]|\s+and\s+', keyword_line)
-                metadata['keywords'] = [kw.strip() for kw in keywords if kw.strip() and len(kw.strip()) > 2]
-            break
-    
-    return metadata
+            if content_str.strip().startswith("```json"):
+                content_str = content_str.strip()[7:-4].strip()
+
+            metadata = json.loads(content_str)
+
+            default_metadata = {
+                'title': '', 'authors': [], 'abstract': '', 'journal': '',
+                'publication_date': None, 'keywords': [], 'category': ''
+            }
+            default_metadata.update(metadata)
+            return default_metadata
+        else:
+            print(f"LLM API error: {response.status_code} - {response.text}")
+            return {
+                'title': '', 'authors': [], 'abstract': '', 'journal': '',
+                'publication_date': None, 'keywords': [], 'category': ''
+            }
+    except Exception as e:
+        print(f"Error during metadata extraction with LLM: {e}")
+        return {
+            'title': '', 'authors': [], 'abstract': '', 'journal': '',
+            'publication_date': None, 'keywords': [], 'category': ''
+        }
 
 def add_paper_to_index(text: str, paper_id: int) -> tuple:
     """Add paper text to FAISS index"""
@@ -274,6 +236,36 @@ def add_paper_to_index(text: str, paper_id: int) -> tuple:
     except Exception as e:
         print(f"Error adding paper to index: {e}")
         return [], []
+
+def remove_paper_from_index(paper_id: int, num_chunks: int) -> bool:
+    """Remove all chunks of a paper from the FAISS index."""
+    if num_chunks == 0:
+        print(f"Paper {paper_id} has no chunks to remove.")
+        return True
+
+    try:
+        # Generate the IDs to be removed
+        ids_to_remove = np.array([paper_id * 10000 + i for i in range(num_chunks)])
+
+        # Remove from FAISS index
+        removed_count = faiss_index.remove_ids(ids_to_remove)
+
+        print(f"Attempted to remove {len(ids_to_remove)} vectors for paper {paper_id}. "
+              f"FAISS reports {removed_count} vectors removed.")
+
+        if removed_count > 0:
+            # Save the updated index
+            os.makedirs(os.path.dirname(FAISS_INDEX_PATH), exist_ok=True)
+            with open(FAISS_INDEX_PATH, "wb") as f:
+                pickle.dump(faiss_index, f)
+
+            print(f"Successfully removed paper {paper_id} from FAISS index and saved the index.")
+
+        return True
+
+    except Exception as e:
+        print(f"Error removing paper {paper_id} from index: {e}")
+        return False
 
 def semantic_search(query: str, top_k: int = 10) -> List[Dict[str, Any]]:
     """Perform semantic search using FAISS and OpenRouter embeddings"""

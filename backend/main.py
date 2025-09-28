@@ -110,6 +110,140 @@ def get_projects(skip: int = 0, limit: int = 100, db: Session = Depends(get_db))
     return projects
 
 # Research paper endpoints (protected)
+@app.post("/api/extract-metadata")
+async def extract_metadata_from_pdf(
+    file: UploadFile = File(...),
+    current_user: models.User = Depends(get_current_user)
+):
+    """Extracts metadata from a PDF file using AI."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    if not file.filename.lower().endswith('.pdf'):
+        raise HTTPException(status_code=400, detail="Only PDF files are supported")
+
+    try:
+        # To avoid saving the file permanently just for extraction,
+        # we can process it in memory or a temporary location.
+        # For simplicity, we'll save it temporarily and then delete it.
+
+        temp_dir = "temp_storage"
+        os.makedirs(temp_dir, exist_ok=True)
+        temp_file_path = os.path.join(temp_dir, file.filename)
+
+        with open(temp_file_path, "wb") as f:
+            shutil.copyfileobj(file.file, f)
+
+        # Extract text content from the temporary file
+        text_content = utils.pdf_to_text(temp_file_path)
+
+        # Clean up the temporary file
+        os.remove(temp_file_path)
+
+        # Use the new AI-powered metadata extraction
+        metadata = utils.extract_paper_metadata(text_content)
+
+        return metadata
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Metadata extraction failed: {str(e)}")
+
+
+@app.post("/api/extract-metadata-from-url")
+async def extract_metadata_from_url(
+    payload: schemas.PaperUploadURL,
+    current_user: models.User = Depends(get_current_user)
+):
+    """Extracts metadata from a PDF at a given URL."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    try:
+        response = requests.get(payload.url, timeout=30)
+        response.raise_for_status()
+
+        # Use a temporary file to process the PDF
+        temp_dir = "temp_storage"
+        os.makedirs(temp_dir, exist_ok=True)
+
+        # Create a temporary file path
+        temp_file_path = os.path.join(temp_dir, f"{int(time.time())}_temp.pdf")
+
+        with open(temp_file_path, "wb") as f:
+            f.write(response.content)
+
+        text_content = utils.pdf_to_text(temp_file_path)
+        os.remove(temp_file_path) # Clean up
+
+        metadata = utils.extract_paper_metadata(text_content)
+        return metadata
+
+    except requests.exceptions.RequestException as e:
+        raise HTTPException(status_code=400, detail=f"Failed to download file from URL: {e}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Metadata extraction from URL failed: {str(e)}")
+
+
+@app.post("/api/upload-from-url")
+async def upload_paper_from_url(
+    payload: schemas.PaperUploadURL,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    try:
+        # Download the PDF from the URL
+        response = requests.get(payload.url, timeout=30)
+        response.raise_for_status()  # Raise an exception for bad status codes
+
+        # Generate a safe filename from the URL
+        filename = payload.url.split('/')[-1]
+        if not filename.lower().endswith('.pdf'):
+            filename += ".pdf"
+
+        # Clean filename to prevent security issues
+        filename = "".join([c for c in filename if c.isalpha() or c.isdigit() or c in ('.', '_', '-')]).rstrip()
+
+        # Save the file
+        os.makedirs(STORAGE_PATH, exist_ok=True)
+        file_location = os.path.join(STORAGE_PATH, f"{int(time.time())}_{filename}")
+
+        with open(file_location, "wb") as f:
+            f.write(response.content)
+
+        # Process the paper (same logic as file upload)
+        text_content = utils.pdf_to_text(file_location)
+
+        paper_data = schemas.ResearchPaperCreate(
+            filename=os.path.basename(file_location),
+            title=payload.title,
+            authors=payload.authors,
+            abstract=payload.abstract,
+            journal=payload.journal,
+            publication_date=payload.publication_date,
+            keywords=payload.keywords,
+            category=payload.category,
+            content=text_content,
+            project_id=payload.project_id
+        )
+
+        db_paper = crud.create_research_paper(db, paper_data, current_user.id)
+
+        chunks, embeddings = utils.add_paper_to_index(text_content, db_paper.id)
+        db_paper.chunks = chunks
+        db_paper.embeddings = embeddings
+        db.commit()
+
+        return {
+            "message": "Research paper uploaded successfully from URL",
+            "paper_id": db_paper.id,
+            "filename": db_paper.filename
+        }
+    except requests.exceptions.RequestException as e:
+        raise HTTPException(status_code=400, detail=f"Failed to download file from URL: {e}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Upload from URL failed: {str(e)}")
+
+
 @app.post("/api/upload")
 async def upload_research_paper(
     file: UploadFile = File(...),
@@ -124,9 +258,6 @@ async def upload_research_paper(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user)
 ):
-    if not current_user.is_admin:
-        raise HTTPException(status_code=403, detail="Not authorized to upload papers")
-
     if not file.filename.lower().endswith('.pdf'):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
 
@@ -195,34 +326,32 @@ async def upload_research_paper(
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
 
 
-# Public search endpoints (no authentication required)
+# Search endpoints
 @app.get("/api/search")
-def search_papers(query: str, top_k: int = 10, db: Session = Depends(get_db)):
-    """Search papers using hybrid search"""
+def search_papers(
+    query: str,
+    top_k: int = 10,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    """Search papers using hybrid search, scoped to the current user."""
     start_time = time.time()
     
     if not query.strip():
-        return schemas.SearchResponse(
-            query=query,
-            results=[],
-            total_count=0,
-            search_time=0.0
-        )
+        return schemas.SearchResponse(query=query, results=[], total_count=0, search_time=0.0)
     
     try:
-        # Get all papers for hybrid search
-        all_papers = crud.get_all_research_papers(db)
+        # Get papers based on user role
+        if current_user.is_admin:
+            papers_to_search = crud.get_all_research_papers(db)
+        else:
+            papers_to_search = crud.get_research_papers_by_user(db, user_id=current_user.id)
         
-        if not all_papers:
-            return schemas.SearchResponse(
-                query=query,
-                results=[],
-                total_count=0,
-                search_time=0.0
-            )
+        if not papers_to_search:
+            return schemas.SearchResponse(query=query, results=[], total_count=0, search_time=0.0)
         
         # Perform hybrid search
-        search_results = utils.hybrid_search(query, all_papers, top_k)
+        search_results = utils.hybrid_search(query, papers_to_search, top_k)
         
         # Format results
         formatted_results = []
@@ -230,19 +359,14 @@ def search_papers(query: str, top_k: int = 10, db: Session = Depends(get_db)):
             paper = result['paper']
             chunk_index = result['chunk_index']
             
-            # Get relevant snippet
             snippet = utils.get_relevant_snippet(
                 paper.chunks[chunk_index] if paper.chunks and chunk_index < len(paper.chunks) else paper.content,
                 query
             )
             
-            # Get project info
-            project_name = None
-            project_status = None
-            if paper.project_id:
-                project = crud.get_project_by_id(db, paper.project_id)
-                project_name = project.name if project else None
-                project_status = project.status if project else None
+            project_name = paper.project.name if paper.project else None
+            project_status = paper.project.status if paper.project else None
+            uploader_username = paper.uploader.username if paper.uploader else "N/A"
             
             formatted_results.append(schemas.SearchResult(
                 id=paper.id,
@@ -256,7 +380,9 @@ def search_papers(query: str, top_k: int = 10, db: Session = Depends(get_db)):
                 similarity_score=result['score'],
                 filename=paper.filename,
                 project_name=project_name,
-                project_status=project_status  
+                project_status=project_status,
+                uploaded_by=paper.uploaded_by,
+                uploaded_by_username=uploader_username
             ))
         
         search_time = time.time() - start_time
@@ -285,6 +411,39 @@ def get_paper(paper_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Paper not found")
     return paper
 
+@app.put("/api/papers/{paper_id}", response_model=schemas.ResearchPaper)
+def update_paper(
+    paper_id: int,
+    paper_data: schemas.ResearchPaperBase,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    """Update a research paper's metadata and re-index it."""
+    db_paper = crud.get_research_paper(db, paper_id)
+    if not db_paper:
+        raise HTTPException(status_code=404, detail="Paper not found")
+
+    if not current_user.is_admin and db_paper.uploaded_by != current_user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to update this paper")
+
+    # Remove old vectors from FAISS index
+    num_chunks = len(db_paper.chunks) if db_paper.chunks else 0
+    if num_chunks > 0:
+        utils.remove_paper_from_index(paper_id, num_chunks)
+
+    # Update metadata in the database
+    updated_paper = crud.update_research_paper(db, paper_id, paper_data)
+
+    # Re-index the paper with updated metadata
+    text_content = db_paper.content
+    chunks, embeddings = utils.add_paper_to_index(text_content, updated_paper.id)
+    updated_paper.chunks = chunks
+    updated_paper.embeddings = embeddings
+    db.commit()
+    db.refresh(updated_paper)
+
+    return updated_paper
+
 @app.delete("/api/papers/{paper_id}")
 def delete_paper(
     paper_id: int, 
@@ -292,8 +451,12 @@ def delete_paper(
     current_user: models.User = Depends(get_current_user)
 ):
     """Delete research paper"""
-    if not current_user.is_admin:
-        raise HTTPException(status_code=403, detail="Not authorized to delete papers")
+    db_paper = crud.get_research_paper(db, paper_id)
+    if not db_paper:
+        raise HTTPException(status_code=404, detail="Paper not found")
+
+    if not current_user.is_admin and db_paper.uploaded_by != current_user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to delete this paper")
     
     success = crud.delete_research_paper(db, paper_id)
     if not success:

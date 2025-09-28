@@ -11,11 +11,15 @@ def get_user_by_username(db: Session, username: str):
 
 def create_user(db: Session, user: schemas.UserCreate):
     hashed_password = pwd_context.hash(user.password)
+
+    # The first user to register becomes the Super Admin.
+    is_first_user = db.query(models.User).count() == 0
+
     db_user = models.User(
         username=user.username,
         email=user.email,
         hashed_password=hashed_password,
-        is_admin=True  # First user is admin
+        is_admin=is_first_user
     )
     db.add(db_user)
     db.commit()
@@ -56,6 +60,9 @@ def get_research_paper(db: Session, paper_id: int) -> models.ResearchPaper:
 def get_research_papers_by_project(db: Session, project_id: int) -> List[models.ResearchPaper]:
     return db.query(models.ResearchPaper).filter(models.ResearchPaper.project_id == project_id).all()
 
+def get_research_papers_by_user(db: Session, user_id: int) -> List[models.ResearchPaper]:
+    return db.query(models.ResearchPaper).filter(models.ResearchPaper.uploaded_by == user_id).all()
+
 def get_all_research_papers(db: Session) -> List[models.ResearchPaper]:
     return db.query(models.ResearchPaper).all()
 
@@ -66,3 +73,17 @@ def delete_research_paper(db: Session, paper_id: int) -> bool:
         db.commit()
         return True
     return False
+
+def update_research_paper(db: Session, paper_id: int, paper_data: schemas.ResearchPaperBase) -> models.ResearchPaper:
+    db_paper = get_research_paper(db, paper_id)
+    if db_paper:
+        update_data = paper_data.dict(exclude_unset=True)
+        for key, value in update_data.items():
+            setattr(db_paper, key, value)
+
+        # The content of the paper is not updated here, only metadata.
+        # Re-indexing will use the existing content.
+
+        db.commit()
+        db.refresh(db_paper)
+    return db_paper

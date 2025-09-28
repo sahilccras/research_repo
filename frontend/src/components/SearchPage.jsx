@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { searchPapers, downloadPaper, getAllPapers } from "../api";
+import { searchPapers, getAllPapers, checkAuth } from "../api";
 import SearchResults from "./SearchResults";
 
 export default function SearchPage() {
@@ -7,15 +7,31 @@ export default function SearchPage() {
     const [results, setResults] = useState([]);
     const [loading, setLoading] = useState(false);
     const [searchStats, setSearchStats] = useState(null);
+    const [currentUser, setCurrentUser] = useState(null);
     const [filters, setFilters] = useState({
         category: "",
         project: "",
     });
     const [allPapers, setAllPapers] = useState([]);
 
-    // Load all papers for filter options
     useEffect(() => {
-        loadAllPapers();
+        const fetchInitialData = async () => {
+            try {
+                const papersResponse = await getAllPapers();
+                setAllPapers(papersResponse.data);
+            } catch (error) {
+                console.error("Failed to load papers:", error);
+            }
+
+            try {
+                const authResponse = await checkAuth();
+                setCurrentUser(authResponse.data);
+            } catch (error) {
+                setCurrentUser(null);
+            }
+        };
+
+        fetchInitialData();
     }, []);
 
     const loadAllPapers = async () => {
@@ -67,24 +83,6 @@ export default function SearchPage() {
             }
         }
         setLoading(false);
-    };
-
-    const handleDownload = async (paperId, filename) => {
-        try {
-            const response = await downloadPaper(paperId);
-            
-            const url = window.URL.createObjectURL(new Blob([response.data]));
-            const link = document.createElement('a');
-            link.href = url;
-            link.setAttribute('download', filename);
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            window.URL.revokeObjectURL(url);
-        } catch (error) {
-            console.error("Download failed:", error);
-            alert("Download failed. Please try again.");
-        }
     };
 
     // Get unique values for filters from all papers (not just search results)
@@ -165,8 +163,8 @@ export default function SearchPage() {
             <SearchResults 
                 results={results} 
                 query={query} 
-                loading={loading} 
-                onDownload={handleDownload}
+                loading={loading}
+                currentUser={currentUser}
             />
         </div>
     );

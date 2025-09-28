@@ -1,6 +1,8 @@
 import React from "react";
+import { Link } from "react-router-dom";
+import { downloadPaper, deletePaper } from "../api";
 
-export default function SearchResults({ results, query, loading, onDownload }) {
+export default function SearchResults({ results, query, loading, currentUser }) {
     if (loading) {
         return <div className="loading">Searching through repository...</div>;
     }
@@ -30,12 +32,45 @@ export default function SearchResults({ results, query, loading, onDownload }) {
         );
     }
 
-    const handleView = (paperId) => {
-    // Use the full backend API URL
-    const apiUrl = `${process.env.REACT_APP_API_URL || 'http://localhost:8000'}/api/download/${paperId}?view=true`;
-    window.open(apiUrl, '_blank', 'noopener,noreferrer');
-};
+    const handlePreview = async (paperId) => {
+        try {
+            const response = await downloadPaper(paperId, true);
+            const file = new Blob([response.data], { type: 'application/pdf' });
+            const fileURL = URL.createObjectURL(file);
+            window.open(fileURL, '_blank', 'noopener,noreferrer');
+        } catch (error) {
+            console.error("Failed to preview paper:", error);
+            alert("Could not open preview.");
+        }
+    };
 
+    const handleDownload = async (paperId, filename) => {
+        try {
+            const response = await downloadPaper(paperId, false);
+            const url = window.URL.createObjectURL(new Blob([response.data]));
+            const link = document.createElement('a');
+            link.href = url;
+            link.setAttribute('download', filename);
+            document.body.appendChild(link);
+            link.click();
+            link.parentNode.removeChild(link);
+        } catch (error) {
+            console.error("Failed to download paper:", error);
+            alert("Download failed.");
+        }
+    };
+
+    const handleDelete = async (paperId) => {
+        if (window.confirm("Are you sure you want to delete this paper? This action cannot be undone.")) {
+            try {
+                await deletePaper(paperId);
+                alert("Paper deleted successfully. Please search again to see the updated list.");
+            } catch (error) {
+                console.error("Failed to delete paper:", error);
+                alert("Failed to delete paper. You may not have permission to perform this action.");
+            }
+        }
+    };
 
     return (
         <div className="search-results">
@@ -48,87 +83,100 @@ export default function SearchResults({ results, query, loading, onDownload }) {
                             <th>Authors</th>
                             <th>Journal/Conference</th>
                             <th>Category</th>
+                            <th>Uploaded By</th>
                             <th>Project Name</th>
                             <th>Project Status</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {results.map((result) => (
-                            <tr key={result.id} className="result-row">
-                                <td className="year-column">
-                                    {result.publication_date
-                                        ? new Date(result.publication_date).getFullYear()
-                                        : "N/A"}
-                                </td>
-                                <td className="title-column">
-                                    <div className="title-wrapper">
-                                        <strong>{result.title}</strong>
-                                        {result.abstract && (
-                                            <div className="abstract-preview">
-                                                {result.abstract.length > 150
-                                                    ? result.abstract.substring(0, 150) + "..."
-                                                    : result.abstract}
+                        {results.map((result) => {
+                            const canModify = currentUser && (currentUser.is_admin || currentUser.username === result.uploaded_by_username);
+                            return (
+                                <tr key={result.id} className="result-row">
+                                    <td className="year-column">
+                                        {result.publication_date
+                                            ? new Date(result.publication_date).getFullYear()
+                                            : "N/A"}
+                                    </td>
+                                    <td className="title-column">
+                                        <div className="title-wrapper">
+                                            <strong>{result.title}</strong>
+                                            {result.abstract && (
+                                                <div className="abstract-preview">
+                                                    {result.abstract.length > 150
+                                                        ? result.abstract.substring(0, 150) + "..."
+                                                        : result.abstract}
+                                                </div>
+                                            )}
+                                            <div className="paper-meta">
+                                                {result.category && (
+                                                    <span className="meta-tag category">{result.category}</span>
+                                                )}
+                                                {result.publication_date && (
+                                                    <span className="meta-tag">
+                                                        📅 {new Date(result.publication_date).toLocaleDateString()}
+                                                    </span>
+                                                )}
                                             </div>
+                                        </div>
+                                    </td>
+                                    <td className="authors-column">
+                                        {result.authors && result.authors.length > 0
+                                            ? result.authors.slice(0, 3).join(", ") +
+                                              (result.authors.length > 3 ? " et al." : "")
+                                            : "Authors not specified"}
+                                    </td>
+                                    <td className="journal-column">{result.journal || "N/A"}</td>
+                                    <td className="category-column">
+                                        {result.category ? <span className="category-badge">{result.category}</span> : "N/A"}
+                                    </td>
+                                    <td className="uploaded-by-column">{result.uploaded_by_username || "N/A"}</td>
+                                    <td className="project-name-column">{result.project_name || "N/A"}</td>
+                                    <td className="project-status-column">
+                                        {result.project_status ? (
+                                            <span className={`project-status ${result.project_status}`}>
+                                                {result.project_status}
+                                            </span>
+                                        ) : (
+                                            "N/A"
                                         )}
-                                        <div className="paper-meta">
-                                            {result.category && (
-                                                <span className="meta-tag category">{result.category}</span>
-                                            )}
-                                            {result.publication_date && (
-                                                <span className="meta-tag">
-                                                    📅 {new Date(result.publication_date).toLocaleDateString()}
-                                                </span>
-                                            )}
-                                            {result.keywords && result.keywords.length > 0 && (
-                                                <span className="meta-tag">
-                                                    {result.keywords.slice(0, 2).join(", ")}
-                                                    {result.keywords.length > 2 && "..."}
-                                                </span>
+                                    </td>
+                                    <td className="actions-column">
+                                        <div className="action-buttons">
+                                            <button
+                                                className="action-btn"
+                                                onClick={() => handlePreview(result.id)}
+                                                title="Preview PDF"
+                                            >
+                                                Preview
+                                            </button>
+                                            <button
+                                                className="action-btn"
+                                                onClick={() => handleDownload(result.id, result.filename)}
+                                                title="Download PDF"
+                                            >
+                                                Download
+                                            </button>
+                                            {canModify && (
+                                                <>
+                                                    <Link to={`/edit/${result.id}`} className="action-btn">
+                                                        Edit
+                                                    </Link>
+                                                    <button
+                                                        className="action-btn delete-btn"
+                                                        onClick={() => handleDelete(result.id)}
+                                                        title="Delete Paper"
+                                                    >
+                                                        Delete
+                                                    </button>
+                                                </>
                                             )}
                                         </div>
-                                    </div>
-                                </td>
-                                <td className="authors-column">
-                                    {result.authors && result.authors.length > 0
-                                        ? result.authors.slice(0, 3).join(", ") +
-                                          (result.authors.length > 3 ? " et al." : "")
-                                        : "Authors not specified"}
-                                </td>
-                                <td className="journal-column">{result.journal || "N/A"}</td>
-                                <td className="category-column">
-                                    {result.category ? <span className="category-badge">{result.category}</span> : "N/A"}
-                                </td>
-                                <td className="project-name-column">{result.project_name || "N/A"}</td>
-                                <td className="project-status-column">
-                                    {result.project_status ? (
-                                        <span className={`project-status ${result.project_status}`}>
-                                            {result.project_status}
-                                        </span>
-                                    ) : (
-                                        "N/A"
-                                    )}
-                                </td>
-                                <td className="actions-column">
-                                    <div className="action-buttons">
-                                        <button
-                                            className="download-btn"
-                                            onClick={() => handleView(result.id)}
-                                            title="View PDF"
-                                        >
-                                            View
-                                        </button>
-                                        <button
-                                            className="download-btn"
-                                            onClick={() => onDownload(result.id, result.filename)}
-                                            title="Download PDF"
-                                        >
-                                            Download
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-                        ))}
+                                    </td>
+                                </tr>
+                            );
+                        })}
                     </tbody>
                 </table>
             </div>

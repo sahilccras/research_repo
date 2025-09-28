@@ -1,9 +1,18 @@
 import React, { useState, useEffect } from "react";
-import { uploadResearchPaper, getProjects } from "../api";
+import {
+    uploadResearchPaper,
+    getProjects,
+    extractMetadata,
+    uploadPaperFromUrl,
+    extractMetadataFromUrl
+} from "../api";
 
 export default function AdminUploadPage() {
     const [file, setFile] = useState(null);
+    const [pdfUrl, setPdfUrl] = useState("");
+    const [uploadMethod, setUploadMethod] = useState("file"); // 'file' or 'url'
     const [uploading, setUploading] = useState(false);
+    const [isExtracting, setIsExtracting] = useState(false);
     const [projects, setProjects] = useState([]);
     const [selectedProject, setSelectedProject] = useState("");
     const [metadata, setMetadata] = useState({
@@ -29,85 +38,125 @@ export default function AdminUploadPage() {
         }
     };
 
+    const handleAutoFill = async () => {
+        let response;
+        setIsExtracting(true);
+
+        try {
+            if (uploadMethod === 'file' && file) {
+                response = await extractMetadata(file);
+            } else if (uploadMethod === 'url' && pdfUrl) {
+                response = await extractMetadataFromUrl(pdfUrl);
+            } else {
+                alert("Please select a file or enter a URL first.");
+                setIsExtracting(false);
+                return;
+            }
+
+            const extractedData = response.data;
+            let pubDate = "";
+            if (extractedData.publication_date) {
+                const date = new Date(extractedData.publication_date);
+                if (!isNaN(date.getTime())) {
+                    const year = date.getUTCFullYear();
+                    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+                    const day = String(date.getUTCDate()).padStart(2, '0');
+                    pubDate = `${year}-${month}-${day}`;
+                }
+            }
+
+            setMetadata(prev => ({
+                ...prev,
+                title: extractedData.title || "",
+                authors: extractedData.authors && extractedData.authors.length > 0 ? extractedData.authors : [""],
+                abstract: extractedData.abstract || "",
+                journal: extractedData.journal || "",
+                publication_date: pubDate,
+                keywords: extractedData.keywords && extractedData.keywords.length > 0 ? extractedData.keywords : [""],
+                category: extractedData.category || prev.category
+            }));
+            alert("Metadata extracted successfully!");
+        } catch (error) {
+            console.error("Metadata extraction failed:", error);
+            alert("Failed to extract metadata. You may need to fill the form manually.");
+        }
+        setIsExtracting(false);
+    };
+
     const handleAuthorChange = (index, value) => {
         const updatedAuthors = [...metadata.authors];
         updatedAuthors[index] = value;
         setMetadata({ ...metadata, authors: updatedAuthors });
     };
 
-    const addAuthor = () => {
-        setMetadata({ ...metadata, authors: [...metadata.authors, ""] });
-    };
-
-    const removeAuthor = (index) => {
-        const updatedAuthors = metadata.authors.filter((_, i) => i !== index);
-        setMetadata({ ...metadata, authors: updatedAuthors });
-    };
-
+    const addAuthor = () => setMetadata({ ...metadata, authors: [...metadata.authors, ""] });
+    const removeAuthor = (index) => setMetadata({ ...metadata, authors: metadata.authors.filter((_, i) => i !== index) });
     const handleKeywordChange = (index, value) => {
         const updatedKeywords = [...metadata.keywords];
         updatedKeywords[index] = value;
         setMetadata({ ...metadata, keywords: updatedKeywords });
     };
+    const addKeyword = () => setMetadata({ ...metadata, keywords: [...metadata.keywords, ""] });
+    const removeKeyword = (index) => setMetadata({ ...metadata, keywords: metadata.keywords.filter((_, i) => i !== index) });
 
-    const addKeyword = () => {
-        setMetadata({ ...metadata, keywords: [...metadata.keywords, ""] });
-    };
-
-    const removeKeyword = (index) => {
-        const updatedKeywords = metadata.keywords.filter((_, i) => i !== index);
-        setMetadata({ ...metadata, keywords: updatedKeywords });
+    const resetForm = () => {
+        setFile(null);
+        setPdfUrl("");
+        setSelectedProject("");
+        setMetadata({
+            title: "", authors: [""], abstract: "", journal: "",
+            publication_date: "", keywords: [""], category: "research_fundamental"
+        });
+        if (uploadMethod === 'file' && document.getElementById("file-input")) {
+            document.getElementById("file-input").value = "";
+        }
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        if (!file) {
-            alert("Please select a file");
+        if (uploadMethod === 'file' && !file) {
+            alert("Please select a file.");
+            return;
+        }
+        if (uploadMethod === 'url' && !pdfUrl) {
+            alert("Please enter a URL.");
             return;
         }
 
         setUploading(true);
         try {
-            const formData = new FormData();
-            formData.append("file", file);
-            
-            // Format the date properly for backend
             let formattedDate = "";
             if (metadata.publication_date) {
-                const date = new Date(metadata.publication_date);
-                formattedDate = date.toISOString();
+                formattedDate = new Date(metadata.publication_date).toISOString();
+            }
+
+            if (uploadMethod === 'file') {
+                const formData = new FormData();
+                formData.append("file", file);
+                formData.append("title", metadata.title);
+                formData.append("authors", JSON.stringify(metadata.authors.filter(a => a.trim())));
+                formData.append("abstract", metadata.abstract);
+                formData.append("journal", metadata.journal);
+                formData.append("publication_date", formattedDate);
+                formData.append("keywords", JSON.stringify(metadata.keywords.filter(k => k.trim())));
+                formData.append("category", metadata.category);
+
+                const config = selectedProject ? { params: { project_id: selectedProject } } : {};
+                await uploadResearchPaper(formData, config);
+            } else { // URL upload
+                const payload = {
+                    ...metadata,
+                    url: pdfUrl,
+                    publication_date: formattedDate,
+                    authors: metadata.authors.filter(a => a.trim()),
+                    keywords: metadata.keywords.filter(k => k.trim()),
+                    project_id: selectedProject || null
+                };
+                await uploadPaperFromUrl(payload);
             }
             
-            // Append all metadata as form data - use exact field names expected by backend
-            formData.append("title", metadata.title);
-            formData.append("authors", JSON.stringify(metadata.authors.filter(author => author.trim() !== "")));
-            formData.append("abstract", metadata.abstract);
-            formData.append("journal", metadata.journal);
-            formData.append("publication_date", formattedDate);
-            formData.append("keywords", JSON.stringify(metadata.keywords.filter(keyword => keyword.trim() !== "")));
-            formData.append("category", metadata.category);
-            
-            // Send project_id as query parameter if selected
-            const config = {};
-            if (selectedProject) {
-                config.params = { project_id: selectedProject };
-            }
-            
-            await uploadResearchPaper(formData, config);
             alert("Research paper uploaded successfully!");
-            // Reset form
-            setFile(null);
-            setSelectedProject("");
-            setMetadata({
-                title: "",
-                authors: [""],
-                abstract: "",
-                journal: "",
-                publication_date: "",
-                keywords: [""],
-                category: "research_fundamental"
-            });
-            document.getElementById("file-input").value = "";
+            resetForm();
         } catch (error) {
             console.error("Upload failed:", error);
             alert("Upload failed. Please try again.");
@@ -117,33 +166,59 @@ export default function AdminUploadPage() {
 
     return (
         <div className="admin-upload-page">
-
             <div className="upload-container">
                 <form onSubmit={handleSubmit} className="upload-form">
-                    {/* Project Selection */}
                     <div className="form-section">
                         <h3>Project Information</h3>
                         <div className="form-row">
                             <div className="form-group">
                                 <label>Select Project (Optional)</label>
-                                <div className="project-selector">
-                                    <select 
-                                        value={selectedProject} 
-                                        onChange={(e) => setSelectedProject(e.target.value)}
-                                    >
-                                        <option value="">Choose a project...</option>
-                                        {projects.map(project => (
-                                            <option key={project.id} value={project.id}>
-                                                {project.name}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
+                                <select value={selectedProject} onChange={(e) => setSelectedProject(e.target.value)}>
+                                    <option value="">Choose a project...</option>
+                                    {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                                </select>
                             </div>
                         </div>
                     </div>
 
-                    {/* Document Metadata */}
+                    <div className="form-section">
+                        <h3>Document Source</h3>
+                        <div className="upload-method-toggle">
+                            <label>
+                                <input type="radio" value="file" checked={uploadMethod === 'file'} onChange={() => setUploadMethod('file')} />
+                                Upload File
+                            </label>
+                            <label>
+                                <input type="radio" value="url" checked={uploadMethod === 'url'} onChange={() => setUploadMethod('url')} />
+                                From URL
+                            </label>
+                        </div>
+
+                        {uploadMethod === 'file' ? (
+                            <div className="form-group">
+                                <label htmlFor="file-input">1. Select PDF Document *</label>
+                                <input id="file-input" type="file" accept=".pdf" onChange={(e) => setFile(e.target.files[0])} />
+                            </div>
+                        ) : (
+                            <div className="form-group">
+                                <label htmlFor="url-input">1. Enter PDF URL *</label>
+                                <input id="url-input" type="url" value={pdfUrl} onChange={(e) => setPdfUrl(e.target.value)} placeholder="https://example.com/paper.pdf" />
+                            </div>
+                        )}
+
+                        <div className="form-group">
+                            <label>2. Auto-fill Metadata (Optional)</label>
+                            <button
+                                type="button"
+                                onClick={handleAutoFill}
+                                disabled={isExtracting || uploading || (uploadMethod === 'file' && !file) || (uploadMethod === 'url' && !pdfUrl)}
+                                className="autofill-btn"
+                            >
+                                {isExtracting ? "Extracting..." : "Auto-fill from Source"}
+                            </button>
+                        </div>
+                    </div>
+
                     <div className="form-section">
                         <h3>Document Metadata</h3>
                         <div className="form-grid">
@@ -249,22 +324,7 @@ export default function AdminUploadPage() {
                         </div>
                     </div>
 
-                    {/* File Upload */}
-                    <div className="form-section">
-                        <h3>Document File</h3>
-                        <div className="form-group">
-                            <label htmlFor="file-input">Select PDF Document *</label>
-                            <input 
-                                id="file-input"
-                                type="file" 
-                                accept=".pdf"
-                                onChange={(e) => setFile(e.target.files[0])} 
-                                required
-                            />
-                        </div>
-                    </div>
-
-                    <button type="submit" disabled={uploading} className="submit-btn">
+                    <button type="submit" disabled={uploading || isExtracting} className="submit-btn">
                         {uploading ? "Uploading..." : "Upload Document"}
                     </button>
                 </form>

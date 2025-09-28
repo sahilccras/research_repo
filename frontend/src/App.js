@@ -4,6 +4,7 @@ import SearchPage from './components/SearchPage';
 import AdminUploadPage from './components/AdminUploadPage';
 import LoginPage from './components/LoginPage';
 import ProjectManagement from './components/ProjectManagement';
+import EditPaperPage from './components/EditPaperPage';
 import { checkAuth } from './api';
 import './App.css';
 
@@ -70,6 +71,7 @@ export default function App() {
                         <Route path="/login" element={<LoginPage />} />
                         <Route path="/upload" element={<AdminUploadPage />} />
                         <Route path="/projects" element={<ProjectManagement />} />
+                        <Route path="/edit/:paperId" element={<EditPaperPage />} />
                     </Routes>
                 </div>
             </div>

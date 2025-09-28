@@ -83,10 +83,25 @@ class SearchResult(BaseModel):
     similarity_score: float
     filename: str
     project_name: Optional[str] = None
-    project_status: Optional[str] = None 
+    project_status: Optional[str] = None
+    uploaded_by: int
+    uploaded_by_username: Optional[str] = None
 
 class SearchResponse(BaseModel):
     query: str
     results: List[SearchResult]
     total_count: int
     search_time: float
+
+class PaperUploadURL(ResearchPaperBase):
+    url: str
+
+# Utility Schemas
+class ExtractedMetadata(BaseModel):
+    title: str
+    authors: List[str]
+    abstract: str
+    journal: Optional[str]
+    publication_date: Optional[str]
+    keywords: List[str]
+    category: Optional[str]
