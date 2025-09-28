@@ -8,30 +8,37 @@
 ![PostgreSQL](https://img.shields.io/badge/postgresql-12+-blue.svg)
 
  **Overview**  
-Research Repository is a comprehensive web application designed for managing, searching, and organizing research papers and academic documents. It combines modern web technologies with powered search capabilities to create an efficient research management platform.
+This project is a sophisticated, full-stack web application designed for the management, search, and organization of research papers and academic documents. It provides a centralized repository for researchers and administrators to store, find, and collaborate on scholarly articles. The system leverages modern AI to automate and streamline the process of document ingestion and classification.
 
 ##  Features
 
-### Advanced Search
-- **Natural Language Search**: Query research papers using everyday language  
-- **Semantic Search**: AI-powered understanding of research content and context  
-- **Hybrid Search**: Combines keyword matching with semantic understanding  
-- **Real-time Filtering**: Filter results by category, project, and publication date  
+### Role-Based Access Control (RBAC)
+The system implements a two-tiered user hierarchy to ensure data security and proper access control.
+- **Super Admin**: The first user who registers is automatically designated as the Super Admin. This user has full permissions, including the ability to view, edit, and delete any paper in the system.
+- **Regular Users**: All subsequent users are registered as regular users. They can upload their own papers and have full control (view, edit, delete) over their own documents. They cannot view or modify papers uploaded by other users.
 
-### Document Management
-- **PDF Upload & Processing**: Automated text extraction and metadata handling  
-- **Smart Categorization**: Organize papers by research categories (Clinical, Applied Research, etc.)  
-- **Project Association**: Link papers to specific research projects  
-- **Batch Processing**: Efficient handling of multiple document uploads  
+### Document Ingestion
+Users have two convenient methods for adding new research papers to the repository:
+- **File Upload**: The traditional method of uploading a PDF file directly from a local computer.
+- **Fetch from URL**: A streamlined option to ingest a paper by simply providing a direct URL to the PDF file. The system handles the download and processing automatically.
 
-### User Management
-- **Role-based Access**: Admin and regular user roles   
-- **Admin Dashboard**: Comprehensive management interface  
+### AI-Powered Automation
+To reduce manual data entry and improve data quality, the system uses a Large Language Model (LLM) for intelligent processing:
+- **Automated Metadata Extraction**: When a new paper is provided (either via file or URL), the user can trigger an "Auto-fill" feature. The system analyzes the paper's content and automatically extracts key metadata, including title, authors, abstract, journal, publication date, and keywords.
+- **Automated Categorization**: In addition to extracting metadata, the AI also classifies the paper into a predefined category (e.g., `Clinical`, `Research Fundamental`). This suggested category is automatically selected on the upload form but can be manually changed.
 
-### Project Organization
-- **Project Tracking**: Manage research projects with team members and timelines  
-- **Status Monitoring**: Track project progress (ongoing/completed)  
-- **Team Collaboration**: Assign papers to specific projects and teams  
+### Advanced Search & Discovery
+The system provides a powerful search experience to help users find relevant papers quickly.
+- **Hybrid Search**: Combines traditional keyword matching with modern semantic (vector) search, allowing users to search using natural language queries.
+- **Scoped Search**: Search results are automatically filtered based on the user's role. Regular users will only see results from the papers they have uploaded, while the Super Admin's search spans the entire repository.
+- **Ownership Display**: The search results table includes an "Uploaded By" column, making it clear who contributed each paper.
+
+### Paper Management
+- **Preview**: Quickly view a PDF in a new browser tab without needing to download the file.
+- **Download**: Save a local copy of the PDF file.
+- **Edit**: Modify a paper's metadata after it has been uploaded (Admin or Owner only).
+- **Delete**: Permanently remove a paper from the repository (Admin or Owner only).
+- **Project Association**: Papers can be associated with specific research projects for better organization.
 
 ## Technology Stack
 
@@ -139,43 +146,39 @@ research-repository/
 ## API Endpoints
 #### Authentication
 ```bash
-POST /api/auth/register - User registration
-POST /api/auth/login - User login
-GET /api/auth/me - Get current user info
+POST /api/auth/register - User registration. First user becomes Super Admin.
+POST /api/auth/login - User login.
+GET /api/auth/me - Get current user info.
 ```
 
 #### Projects
 ```bash
-POST /api/projects - Create new project (Admin only)
-GET /api/projects - Get all projects
+POST /api/projects - Create new project (Admin only).
+GET /api/projects - Get all projects.
 ```
 #### Research Papers
 ```bash
-POST /api/upload - Upload research paper (Admin only)
-GET /api/search - Search papers
-GET /api/papers - Get all papers
-GET /api/papers/{id} - Get specific paper
-DELETE /api/papers/{id} - Delete paper (Admin only)
-GET /api/download/{id} - Download paper PDF
+POST /api/upload - Upload a research paper from a file (Authenticated users).
+POST /api/upload-from-url - Upload a research paper from a URL (Authenticated users).
+GET /api/search - Search papers (Scoped to user's permissions).
+GET /api/papers - Get all papers.
+GET /api/papers/{id} - Get specific paper details.
+PUT /api/papers/{id} - Update a paper's metadata (Admin or Owner only).
+DELETE /api/papers/{id} - Delete a paper (Admin or Owner only).
+GET /api/download/{id} - Download or preview a paper's PDF.
+POST /api/extract-metadata - Auto-extract metadata from an uploaded PDF.
+POST /api/extract-metadata-from-url - Auto-extract metadata from a PDF at a URL.
 ```
 ## Usage Guide
-#### For Researchers
-```bash
-Search Papers: Use the search bar with natural language queries
-Filter Results: Use category and project filters to narrow results
-Download Papers: Click download button to get PDF copies
-```
-#### For Administrators
-```bash
-Login: Access admin features with admin account
-Upload Papers: Use the upload form to add new research papers
-Manage Projects: Create and organize research projects
-Manage Metadata: Add detailed metadata during upload
-```
-#### Upload Process
-```bash
-Fill in paper metadata (title, authors, abstract, etc.)
-Select appropriate category and project association
-Upload PDF file
-System automatically processes and indexes the content
-```
+#### For Regular Users
+- **Register & Login**: Create an account and log in.
+- **Upload Papers**: Use the "Upload" page to add your research papers, either by file or URL.
+- **Auto-fill Metadata**: Use the "Auto-fill from Source" button to automatically populate the paper's details.
+- **Search Papers**: Your searches will return only the papers you have uploaded.
+- **Manage Your Papers**: You can preview, download, edit, and delete any paper you have uploaded.
+
+#### For the Super Admin
+- **First Account**: The first user to register automatically becomes the Super Admin.
+- **Global View**: The Super Admin can search and view all papers in the repository.
+- **Global Management**: The Super Admin can edit or delete any paper, regardless of who uploaded it.
+- **Project Management**: Create and manage research projects.
