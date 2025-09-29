@@ -1,4 +1,4 @@
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 import models, schemas
 from typing import List
 from passlib.context import CryptContext
@@ -61,18 +61,22 @@ def get_research_papers_by_project(db: Session, project_id: int) -> List[models.
     return db.query(models.ResearchPaper).filter(models.ResearchPaper.project_id == project_id).all()
 
 def get_research_papers_by_user(db: Session, user_id: int) -> List[models.ResearchPaper]:
-    return db.query(models.ResearchPaper).filter(models.ResearchPaper.uploaded_by == user_id).all()
+    return db.query(models.ResearchPaper).options(
+        joinedload(models.ResearchPaper.uploader),
+        joinedload(models.ResearchPaper.project)
+    ).filter(models.ResearchPaper.uploaded_by == user_id).all()
 
 def get_all_research_papers(db: Session) -> List[models.ResearchPaper]:
-    return db.query(models.ResearchPaper).all()
+    return db.query(models.ResearchPaper).options(
+        joinedload(models.ResearchPaper.uploader),
+        joinedload(models.ResearchPaper.project)
+    ).all()
 
-def delete_research_paper(db: Session, paper_id: int) -> bool:
-    paper = db.query(models.ResearchPaper).filter(models.ResearchPaper.id == paper_id).first()
-    if paper:
-        db.delete(paper)
-        db.commit()
-        return True
-    return False
+def delete_research_paper(db: Session, paper: models.ResearchPaper) -> bool:
+    """Deletes a research paper object from the database."""
+    db.delete(paper)
+    db.commit()
+    return True
 
 def update_research_paper(db: Session, paper_id: int, paper_data: schemas.ResearchPaperBase) -> models.ResearchPaper:
     db_paper = get_research_paper(db, paper_id)

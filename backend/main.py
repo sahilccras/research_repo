@@ -116,20 +116,17 @@ async def extract_metadata_from_pdf(
     current_user: models.User = Depends(get_current_user)
 ):
     """Extracts metadata from a PDF file using AI."""
-    if not current_user.is_admin:
-        raise HTTPException(status_code=403, detail="Not authorized")
-
     if not file.filename.lower().endswith('.pdf'):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
 
     try:
-        # To avoid saving the file permanently just for extraction,
-        # we can process it in memory or a temporary location.
-        # For simplicity, we'll save it temporarily and then delete it.
-
+        # Generate a secure, unique filename for the temporary file
         temp_dir = "temp_storage"
         os.makedirs(temp_dir, exist_ok=True)
-        temp_file_path = os.path.join(temp_dir, file.filename)
+
+        safe_filename = "".join([c for c in file.filename if c.isalpha() or c.isdigit() or c in ('.', '_', '-')]).rstrip()
+        unique_filename = f"{int(time.time())}_{safe_filename}"
+        temp_file_path = os.path.join(temp_dir, unique_filename)
 
         with open(temp_file_path, "wb") as f:
             shutil.copyfileobj(file.file, f)
@@ -151,16 +148,16 @@ async def extract_metadata_from_pdf(
 
 @app.post("/api/extract-metadata-from-url")
 async def extract_metadata_from_url(
-    payload: schemas.PaperUploadURL,
+    payload: schemas.UrlPayload,
     current_user: models.User = Depends(get_current_user)
 ):
     """Extracts metadata from a PDF at a given URL."""
-    if not current_user.is_admin:
-        raise HTTPException(status_code=403, detail="Not authorized")
-
     try:
         response = requests.get(payload.url, timeout=30)
         response.raise_for_status()
+
+        if not utils.is_valid_pdf(response.content):
+            raise HTTPException(status_code=400, detail="The downloaded file is not a valid PDF.")
 
         # Use a temporary file to process the PDF
         temp_dir = "temp_storage"
@@ -193,7 +190,10 @@ async def upload_paper_from_url(
     try:
         # Download the PDF from the URL
         response = requests.get(payload.url, timeout=30)
-        response.raise_for_status()  # Raise an exception for bad status codes
+        response.raise_for_status()
+
+        if not utils.is_valid_pdf(response.content):
+            raise HTTPException(status_code=400, detail="The downloaded file is not a valid PDF.")
 
         # Generate a safe filename from the URL
         filename = payload.url.split('/')[-1]
@@ -262,9 +262,13 @@ async def upload_research_paper(
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
 
     try:
+        # Generate a secure filename to prevent path traversal and overwrites
+        safe_filename = "".join([c for c in file.filename if c.isalpha() or c.isdigit() or c in ('.', '_', '-')]).rstrip()
+        unique_filename = f"{int(time.time())}_{safe_filename}"
+        file_location = os.path.join(STORAGE_PATH, unique_filename)
+
         # Save file
         os.makedirs(STORAGE_PATH, exist_ok=True)
-        file_location = os.path.join(STORAGE_PATH, file.filename)
         with open(file_location, "wb") as f:
             shutil.copyfileobj(file.file, f)
 
@@ -295,7 +299,7 @@ async def upload_research_paper(
 
         # Create paper record
         paper_data = schemas.ResearchPaperCreate(
-            filename=file.filename,
+            filename=unique_filename,
             title=title,
             authors=authors_list,
             abstract=abstract,
@@ -397,9 +401,11 @@ def search_papers(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
 
-@app.get("/api/papers")
-def get_all_papers(db: Session = Depends(get_db)):
-    """Get all research papers"""
+@app.get("/api/papers", response_model=List[schemas.ResearchPaper])
+def get_all_papers(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    """Get all research papers (Admin Only)."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Not authorized to access all papers")
     papers = crud.get_all_research_papers(db)
     return papers
 
@@ -450,26 +456,40 @@ def delete_paper(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user)
 ):
-    """Delete research paper"""
+    """Delete research paper, its file, and its search index entries."""
     db_paper = crud.get_research_paper(db, paper_id)
     if not db_paper:
         raise HTTPException(status_code=404, detail="Paper not found")
 
     if not current_user.is_admin and db_paper.uploaded_by != current_user.id:
         raise HTTPException(status_code=403, detail="Not authorized to delete this paper")
-    
-    success = crud.delete_research_paper(db, paper_id)
-    if not success:
-        raise HTTPException(status_code=404, detail="Paper not found")
+
+    # 1. Remove from FAISS index
+    num_chunks = len(db_paper.chunks) if db_paper.chunks else 0
+    if num_chunks > 0:
+        utils.remove_paper_from_index(paper_id, num_chunks)
+
+    # 2. Delete the file from storage
+    file_path = os.path.join(STORAGE_PATH, db_paper.filename)
+    if os.path.exists(file_path):
+        try:
+            os.remove(file_path)
+        except OSError as e:
+            # Log this error but don't block the process
+            print(f"Error deleting file {file_path}: {e}")
+
+    # 3. Delete from database
+    crud.delete_research_paper(db, paper=db_paper)
+
     return {"message": "Paper deleted successfully"}
 
 @app.get("/api/download/{paper_id}")
 async def download_paper(
     paper_id: int,
     db: Session = Depends(get_db),
-    view: bool = Query(False)  # <-- use Query for optional query parameters
+    view: bool = Query(False)
 ):
-    """Download or view research paper PDF"""
+    """Download or view research paper PDF."""
     paper = crud.get_research_paper(db, paper_id)
     if not paper:
         raise HTTPException(status_code=404, detail="Paper not found")
@@ -479,13 +499,14 @@ async def download_paper(
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="File not found")
     
+    # Correctly set Content-Disposition based on the 'view' parameter
     disposition = "inline" if view else "attachment"
     
     return FileResponse(
         path=file_path,
         filename=paper.filename,
         media_type="application/pdf",
-        headers={"Content-Disposition": f"{disposition}; filename={paper.filename}"}
+        headers={"Content-Disposition": f"{disposition}; filename=\"{paper.filename}\""}
     )
 
 

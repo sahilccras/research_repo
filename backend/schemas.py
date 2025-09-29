@@ -43,6 +43,19 @@ class Project(ProjectBase):
     class Config:
         from_attributes = True
 
+# Schemas for nesting in responses
+class ProjectNested(BaseModel):
+    id: int
+    name: str
+    class Config:
+        from_attributes = True
+
+class UserNested(BaseModel):
+    id: int
+    username: str
+    class Config:
+        from_attributes = True
+
 # Research Paper Schemas
 class ResearchPaperBase(BaseModel):
     title: str
@@ -67,6 +80,9 @@ class ResearchPaper(ResearchPaperBase):
     uploaded_by: int
     uploaded_at: datetime
     
+    project: Optional[ProjectNested] = None
+    uploader: Optional[UserNested] = None
+
     class Config:
         from_attributes = True
 
@@ -97,6 +113,9 @@ class PaperUploadURL(ResearchPaperBase):
     url: str
 
 # Utility Schemas
+class UrlPayload(BaseModel):
+    url: str
+
 class ExtractedMetadata(BaseModel):
     title: str
     authors: List[str]

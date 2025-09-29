@@ -32,6 +32,17 @@ def initialize_faiss_index(dimension: int = EMBEDDING_DIMENSION):
 # Initialize FAISS index
 faiss_index = initialize_faiss_index()
 
+def is_valid_pdf(content: bytes) -> bool:
+    """Validate if the byte content is a valid PDF."""
+    if not content.startswith(b'%PDF-'):
+        return False
+    try:
+        doc = fitz.open(stream=content, filetype="pdf")
+        doc.close()
+        return True
+    except Exception:
+        return False
+
 def pdf_to_text(pdf_path: str) -> str:
     """Extract text from PDF"""
     text = ""
@@ -177,9 +188,14 @@ def extract_paper_metadata(text: str) -> Dict[str, Any]:
 
             metadata = json.loads(content_str)
 
+            # Harden the category extraction to prevent unexpected values
+            valid_categories = ["clinical", "research_fundamental", "applied_research", "case_study", "review", "methodology"]
+            if metadata.get("category") not in valid_categories:
+                metadata["category"] = "research_fundamental"  # Default fallback
+
             default_metadata = {
                 'title': '', 'authors': [], 'abstract': '', 'journal': '',
-                'publication_date': None, 'keywords': [], 'category': ''
+                'publication_date': None, 'keywords': [], 'category': 'research_fundamental'
             }
             default_metadata.update(metadata)
             return default_metadata
@@ -187,13 +203,13 @@ def extract_paper_metadata(text: str) -> Dict[str, Any]:
             print(f"LLM API error: {response.status_code} - {response.text}")
             return {
                 'title': '', 'authors': [], 'abstract': '', 'journal': '',
-                'publication_date': None, 'keywords': [], 'category': ''
+                'publication_date': None, 'keywords': [], 'category': 'research_fundamental'
             }
     except Exception as e:
         print(f"Error during metadata extraction with LLM: {e}")
         return {
             'title': '', 'authors': [], 'abstract': '', 'journal': '',
-            'publication_date': None, 'keywords': [], 'category': ''
+            'publication_date': None, 'keywords': [], 'category': 'research_fundamental'
         }
 
 def add_paper_to_index(text: str, paper_id: int) -> tuple:

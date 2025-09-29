@@ -16,7 +16,7 @@ export default function LoginPage() {
         try {
             const response = await login(credentials);
             localStorage.setItem('token', response.data.access_token);
-            navigate('/upload');
+            navigate('/'); // Redirect to the main search page
         } catch (error) {
             setError("Login failed. Please check your credentials.");
         }
@@ -27,7 +27,7 @@ export default function LoginPage() {
         <div className="login-page">
             <div className="login-container">
                 <div className="login-header">
-                    <p>Log in to manage repository</p>
+                    <h2>Login to Your Account</h2>
                 </div>
                 
                 <form onSubmit={handleSubmit} className="login-form">

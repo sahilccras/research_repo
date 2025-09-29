@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from "react";
 import { BrowserRouter as Router, Routes, Route, Link, useNavigate, useLocation } from "react-router-dom";
 import SearchPage from './components/SearchPage';
-import AdminUploadPage from './components/AdminUploadPage';
+import UploadPage from './components/UploadPage';
 import LoginPage from './components/LoginPage';
 import ProjectManagement from './components/ProjectManagement';
 import EditPaperPage from './components/EditPaperPage';
+import RegisterPage from './components/RegisterPage';
+import ProtectedRoute from './components/ProtectedRoute';
 import { checkAuth } from './api';
 import './App.css';
 
@@ -42,18 +44,21 @@ function Navigation() {
             </div>
             <ul className="nav-links">
                 <li><Link to="/" className={location.pathname === '/' ? 'active' : ''}>Search</Link></li>
+                {isAuthenticated && (
+                    <li><Link to="/upload" className={location.pathname === '/upload' ? 'active' : ''}>Upload</Link></li>
+                )}
                 {isAuthenticated && isAdmin && (
-                    <>
-                        <li><Link to="/upload" className={location.pathname === '/upload' ? 'active' : ''}>Upload</Link></li>
-                        <li><Link to="/projects" className={location.pathname === '/projects' ? 'active' : ''}>Projects</Link></li>
-                    </>
+                    <li><Link to="/projects" className={location.pathname === '/projects' ? 'active' : ''}>Projects</Link></li>
                 )}
                 {isAuthenticated ? (
                     <li>
                         <button onClick={handleLogout} className="logout-btn">Logout</button>
                     </li>
                 ) : (
-                    <li><Link to="/login" className={location.pathname === '/login' ? 'active' : ''}>Admin Login</Link></li>
+                    <>
+                        <li><Link to="/login" className={location.pathname === '/login' ? 'active' : ''}>Login</Link></li>
+                        <li><Link to="/register" className={location.pathname === '/register' ? 'active' : ''}>Sign Up</Link></li>
+                    </>
                 )}
             </ul>
         </nav>
@@ -69,9 +74,14 @@ export default function App() {
                     <Routes>
                         <Route path="/" element={<SearchPage />} />
                         <Route path="/login" element={<LoginPage />} />
-                        <Route path="/upload" element={<AdminUploadPage />} />
-                        <Route path="/projects" element={<ProjectManagement />} />
+                        <Route path="/upload" element={<UploadPage />} />
+                        <Route path="/projects" element={
+                            <ProtectedRoute>
+                                <ProjectManagement />
+                            </ProtectedRoute>
+                        } />
                         <Route path="/edit/:paperId" element={<EditPaperPage />} />
+                        <Route path="/register" element={<RegisterPage />} />
                     </Routes>
                 </div>
             </div>

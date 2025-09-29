@@ -43,6 +43,10 @@ export default function SearchPage() {
         }
     };
 
+    const handleDeleteSuccess = (deletedPaperId) => {
+        setResults(prevResults => prevResults.filter(result => result.id !== deletedPaperId));
+    };
+
     const handleSearch = async () => {
         if (!query.trim()) return;
         
@@ -165,6 +169,7 @@ export default function SearchPage() {
                 query={query} 
                 loading={loading}
                 currentUser={currentUser}
+                onDeleteSuccess={handleDeleteSuccess}
             />
         </div>
     );

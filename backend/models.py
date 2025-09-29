@@ -1,4 +1,5 @@
 from sqlalchemy import Column, Integer, String, DateTime, Text, Boolean, ForeignKey, ARRAY, JSON
+from sqlalchemy.orm import relationship
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.sql import func
 import datetime
@@ -16,6 +17,8 @@ class User(Base):
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
+    papers = relationship("ResearchPaper", back_populates="uploader")
+
 class Project(Base):
     __tablename__ = "projects"
     
@@ -28,6 +31,8 @@ class Project(Base):
     date_completed = Column(DateTime, nullable=True)
     created_by = Column(Integer, ForeignKey("users.id"))
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    papers = relationship("ResearchPaper", back_populates="project")
 
 class ResearchPaper(Base):
     __tablename__ = "research_papers"
@@ -44,6 +49,10 @@ class ResearchPaper(Base):
     content = Column(Text)  # Full text content
     chunks = Column(JSON)  # Store text chunks
     embeddings = Column(JSON)  # Store embeddings
+
     project_id = Column(Integer, ForeignKey("projects.id"), nullable=True)
     uploaded_by = Column(Integer, ForeignKey("users.id"))
     uploaded_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    project = relationship("Project", back_populates="papers")
+    uploader = relationship("User", back_populates="papers")

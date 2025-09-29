@@ -2,7 +2,7 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { downloadPaper, deletePaper } from "../api";
 
-export default function SearchResults({ results, query, loading, currentUser }) {
+export default function SearchResults({ results, query, loading, currentUser, onDeleteSuccess }) {
     if (loading) {
         return <div className="loading">Searching through repository...</div>;
     }
@@ -64,7 +64,8 @@ export default function SearchResults({ results, query, loading, currentUser }) 
         if (window.confirm("Are you sure you want to delete this paper? This action cannot be undone.")) {
             try {
                 await deletePaper(paperId);
-                alert("Paper deleted successfully. Please search again to see the updated list.");
+                onDeleteSuccess(paperId); // Update the UI immediately
+                alert("Paper deleted successfully.");
             } catch (error) {
                 console.error("Failed to delete paper:", error);
                 alert("Failed to delete paper. You may not have permission to perform this action.");
